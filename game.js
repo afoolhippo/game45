@@ -25,46 +25,90 @@ const MISS_COMMENTS = [
   "卓上がざわついています"
 ];
 
-let round = 1;
-let score = 0;
-let rolling = false;
-let finished = false;
+const GAME_TITLE = "カバチロ";
+// 公開先が通常の /game番号/ なら自動取得。特殊URLの場合のみ設定する。
+const GAME_ID_OVERRIDE = "";
+const pathGameId = location.pathname.match(/(?:^|\/)(game\d+)(?:\/|$)/i);
+const GAME_ID = GAME_ID_OVERRIDE || (pathGameId ? pathGameId[1].toLowerCase() : "");
+const GAME_URL = GAME_ID ? `https://afoolhippo.github.io/${GAME_ID}/` : "";
+const SUPABASE_URL = "https://gmncxnybsovlallxgnkd.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_ly3h5OhL8HDSHhYdmJq_Fw_9pG3mhla";
+let db = null;
+try { if(window.supabase?.createClient) db = window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY); } catch(e) { console.warn(e); }
 
-const titleScreen = document.getElementById("titleScreen");
-const gameScreen = document.getElementById("gameScreen");
-const resultScreen = document.getElementById("resultScreen");
-const startBtn = document.getElementById("startBtn");
-const rollBtn = document.getElementById("rollBtn");
-const backTitleBtn = document.getElementById("backTitleBtn");
-const retryBtn = document.getElementById("retryBtn");
-const shareBtn = document.getElementById("shareBtn");
-const homeBtn = document.getElementById("homeBtn");
-const roundNum = document.getElementById("roundNum");
-const scoreNum = document.getElementById("scoreNum");
-const roleName = document.getElementById("roleName");
-const roleDetail = document.getElementById("roleDetail");
-const pointText = document.getElementById("pointText");
-const judgeBox = document.getElementById("judgeBox");
-const progress = document.getElementById("progress");
-const finalScore = document.getElementById("finalScore");
-const resultComment = document.getElementById("resultComment");
-const diceSound = document.getElementById("diceSound");
-const diceEls = [
-  document.getElementById("dice1"),
-  document.getElementById("dice2"),
-  document.getElementById("dice3")
-];
+let round = 1, score = 0, rolling = false, finished = false;
+let generation = 0, result = null, registered = false, registering = false, buttonsReady = false;
+const timers = new Set();
+function later(fn, ms){
+  const token = generation;
+  const id = setTimeout(() => { timers.delete(id); if(token === generation) fn(); }, ms);
+  timers.add(id);
+}
+const $ = id => document.getElementById(id);
+const titleScreen = $("titleScreen"), gameScreen = $("gameScreen"), resultScreen = $("resultScreen");
+const startBtn = $("startBtn"), rollBtn = $("rollBtn"), backTitleBtn = $("backTitleBtn");
+const retryBtn = $("retryBtn"), shareBtn = $("shareBtn"), homeBtn = $("homeBtn"), registerBtn = $("registerBtn");
+const buttons = [shareBtn,registerBtn,retryBtn,homeBtn], resultButtons = $("resultButtons");
+const roundNum = $("roundNum"), scoreNum = $("scoreNum"), roleName = $("roleName"), roleDetail = $("roleDetail");
+const pointText = $("pointText"), judgeBox = $("judgeBox"), progress = $("progress"), finalScore = $("finalScore");
+const rankTitle = $("rankTitle"), rankStars = $("rankStars"), tableArea = document.querySelector(".table-area"), tableFx = $("tableFx");
+const diceEls = [$("dice1"),$("dice2"),$("dice3")];
 
-startBtn.addEventListener("click", startGame);
-rollBtn.addEventListener("click", handleRollButton);
-backTitleBtn.addEventListener("click", goTitle);
-retryBtn.addEventListener("click", startGame);
-shareBtn.addEventListener("click", shareResult);
-homeBtn.addEventListener("click", () => {
-  stopDiceSound();
-  location.href = "../home/";
-});
-
+const volume = {dice:.45, stop:.65, miss:.55, pair:.68, triple:.75, score:.45, result:.65};
+const soundNames = Object.keys(volume);
+let audioContext;
+const buffers = new Map(), sources = new Set();
+const htmlAudios = Object.fromEntries(soundNames.map(name => {
+  const el = new Audio(name+".mp3"); el.preload="auto"; el.volume=volume[name]; return [name,el];
+}));
+function unlockAudio(){
+  try {
+    if(!audioContext){
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if(!AC) return;
+      audioContext = new AC();
+      soundNames.forEach(async name => {
+        try{ const res=await fetch(name+".mp3"); if(!res.ok)return; buffers.set(name,await audioContext.decodeAudioData(await res.arrayBuffer())); }catch(e){}
+      });
+    }
+    if(audioContext.state === "suspended") audioContext.resume().catch(()=>{});
+  }catch(e){}
+}
+function playSE(name){
+  try{
+    if(audioContext?.state === "running" && buffers.has(name)){
+      const src=audioContext.createBufferSource(), gain=audioContext.createGain();
+      src.buffer=buffers.get(name); gain.gain.value=volume[name]; src.connect(gain); gain.connect(audioContext.destination);
+      const item={name,src}; sources.add(item); src.onended=()=>sources.delete(item); src.start(); return;
+    }
+    const a=htmlAudios[name]; if(a){a.currentTime=0; a.play().catch(()=>{});}
+  }catch(e){}
+}
+function stopSE(name){
+  for(const item of [...sources]) if(!name || item.name===name){try{item.src.stop()}catch(e){} sources.delete(item);}
+  for(const [key,a] of Object.entries(htmlAudios)) if(!name || key===name){try{a.pause();a.currentTime=0}catch(e){}}
+}
+function clearEffects(){
+  tableArea.classList.remove("triple-fx"); tableFx.replaceChildren();
+  diceEls.forEach(d=>d.parentElement.classList.remove("paired","decisive","triple-win"));
+  gameScreen.querySelectorAll(".score-float").forEach(e=>e.remove()); scoreNum.classList.remove("score-flash");
+}
+function resetResultButtons(){
+  buttonsReady=false; registered=false; registering=false;
+  resultButtons.classList.remove("visible","ready"); resultButtons.inert=true;
+  buttons.forEach(b=>b.disabled=true); registerBtn.textContent="記録を登録";
+}
+function resetSession(){
+  generation++; timers.forEach(clearTimeout); timers.clear(); stopSE(); clearEffects();
+  result=null; resetResultButtons();
+}
+startBtn.addEventListener("click",()=>{unlockAudio();startGame();});
+rollBtn.addEventListener("click",()=>{unlockAudio();handleRollButton();});
+backTitleBtn.addEventListener("click",goTitle);
+retryBtn.addEventListener("click",goTitle);
+shareBtn.addEventListener("click",shareResult);
+registerBtn.addEventListener("click",registerResult);
+homeBtn.addEventListener("click",()=>{resetSession();location.href="https://afoolhippo.github.io/home/?skipTitle=1";});
 createProgressDots();
 
 function createProgressDots(){
@@ -87,10 +131,11 @@ function updateProgress(completed){
 function showScreen(screen){
   [titleScreen, gameScreen, resultScreen].forEach(item => item.classList.remove("active"));
   screen.classList.add("active");
+  screen.scrollTop=0;
 }
 
 function startGame(){
-  stopDiceSound();
+  resetSession();
   round = 1;
   score = 0;
   rolling = false;
@@ -114,8 +159,8 @@ function startGame(){
 }
 
 function goTitle(){
-  stopDiceSound();
-  rolling = false;
+  resetSession();
+  rolling = false; finished=false;
   showScreen(titleScreen);
 }
 
@@ -127,63 +172,66 @@ function handleRollButton(){
   rollDice();
 }
 
-function playDiceSound(){
-  if(!diceSound) return;
-  diceSound.pause();
-  diceSound.currentTime = 0;
-  diceSound.volume = 0.45;
-  const playPromise = diceSound.play();
-  if(playPromise) playPromise.catch(() => {});
-}
-
-function stopDiceSound(){
-  if(!diceSound) return;
-  diceSound.pause();
-  diceSound.currentTime = 0;
-}
-
 function rollDice(){
-  if(rolling) return;
-
-  rolling = true;
-  rollBtn.disabled = true;
-  judgeBox.className = "judge-box";
-  pointText.classList.remove("gain");
-  roleName.textContent = "コロコロ……";
-  roleDetail.textContent = "";
-  pointText.textContent = "";
-  playDiceSound();
-
-  const result = [randomFace(), randomFace(), randomFace()];
-  diceEls.forEach((dice, index) => rollCube(dice, index, result[index]));
-
-  window.setTimeout(() => {
-    stopDiceSound();
-    const judge = judgeRoll(result);
-    score += judge.point;
-
-    roleName.textContent = judge.name;
-    roleDetail.textContent = judge.detail;
-    pointText.textContent = judge.point > 0 ? `${judge.point}点獲得！` : "0点";
-    scoreNum.textContent = String(score);
-    judgeBox.classList.add("hit");
-    judgeBox.classList.toggle("triple", judge.type === "triple");
-    if(judge.point > 0) pointText.classList.add("gain");
-
+  if(rolling || finished || !gameScreen.classList.contains("active")) return;
+  rolling=true; rollBtn.disabled=true; clearEffects(); stopSE();
+  judgeBox.className="judge-box"; pointText.classList.remove("gain");
+  roleName.textContent="コロコロ……"; roleDetail.textContent=""; pointText.textContent="";
+  playSE("dice");
+  const faces=[randomFace(),randomFace(),randomFace()];
+  diceEls.forEach((dice,index)=>rollCube(dice,index,faces[index]));
+  later(()=>{
+    stopSE("dice"); playSE("stop");
+    const judge=judgeRoll(faces);
+    const oldScore=score; score+=judge.point;
+    roleName.textContent=judge.name; roleDetail.textContent=judge.detail;
+    pointText.textContent=judge.point>0?`＋${judge.point}点`:"0点";
+    judgeBox.classList.add("hit",judge.type);
     updateProgress(round);
-
-    if(round >= 10){
-      finished = true;
-      rollBtn.textContent = "結果を見る";
-    }else{
-      round += 1;
-      roundNum.textContent = String(round);
-      rollBtn.textContent = "ふる！";
+    if(judge.type==="pair"){
+      const single=faces.find(f=>faces.filter(x=>x===f).length===1);
+      diceEls.forEach((dice,i)=>dice.parentElement.classList.add(faces[i]===single?"decisive":"paired"));
+    }else if(judge.type==="triple"){
+      diceEls.forEach(d=>d.parentElement.classList.add("triple-win"));
+      tableArea.classList.add("triple-fx");
+      for(let i=0;i<12;i++){
+        const spark=document.createElement("span");
+        spark.className="fx-particle"; spark.textContent=i%2===0?"★":"✦";
+        const angle=i*Math.PI/6;
+        spark.style.setProperty("--x",Math.cos(angle)*125+"px");
+        spark.style.setProperty("--y",Math.sin(angle)*74+"px");
+        tableFx.appendChild(spark);
+      }
+      later(()=>tableFx.replaceChildren(),850);
     }
-
-    rolling = false;
-    rollBtn.disabled = false;
-  }, 1150);
+    later(()=>playSE(judge.type),110);
+    if(judge.point>0){
+      pointText.classList.add("gain");
+      later(()=>{flyScore(judge.point);playSE("score");countScore(oldScore,score);},judge.type==="triple"?610:420);
+    }
+    later(()=>{
+      scoreNum.textContent=String(score);
+      if(round>=10){finished=true;rollBtn.textContent="結果を見る";}
+      else{round++;roundNum.textContent=String(round);rollBtn.textContent="ふる！";}
+      rolling=false;rollBtn.disabled=false;
+    },judge.type==="triple"?1200:judge.point>0?1000:550);
+  },1170);
+}
+function countScore(from,to){
+  for(let i=1;i<=9;i++) later(()=>{
+    scoreNum.textContent=String(Math.round(from+(to-from)*i/9));
+    if(i===9){scoreNum.classList.remove("score-flash");void scoreNum.offsetWidth;scoreNum.classList.add("score-flash");}
+  },i*45);
+}
+function flyScore(points){
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  const a=pointText.getBoundingClientRect(),b=scoreNum.getBoundingClientRect(),g=gameScreen.getBoundingClientRect();
+  const el=document.createElement("span");el.className="score-float";el.textContent="+"+points;
+  el.style.left=(a.left+a.width/2-g.left-18)+"px";
+  el.style.top=(a.top-g.top+gameScreen.scrollTop)+"px";
+  gameScreen.appendChild(el);void el.offsetWidth;
+  el.style.transform=`translate(${b.left+b.width/2-a.left-a.width/2}px,${b.top-a.top}px) scale(.55)`;
+  el.style.opacity=".1";later(()=>el.remove(),520);
 }
 
 function rollCube(dice, index, finalFace){
@@ -210,10 +258,10 @@ function rollCube(dice, index, finalFace){
   ];
 
   const path = paths[index];
-  window.setTimeout(() => moveCube(dice,path[0],".24s linear"),20);
-  window.setTimeout(() => moveCube(dice,path[1],".24s linear"),280);
-  window.setTimeout(() => moveCube(dice,path[2],".26s linear"),540);
-  window.setTimeout(() => {
+  later(() => moveCube(dice,path[0],".24s linear"),20);
+  later(() => moveCube(dice,path[1],".24s linear"),280);
+  later(() => moveCube(dice,path[2],".26s linear"),540);
+  later(() => {
     dice.style.transition = "transform .32s cubic-bezier(.15,.8,.25,1)";
     dice.style.transform = `translate3d(0,0,0) ${FACE_ROTATION[finalFace]}`;
     dice.dataset.face = finalFace;
@@ -274,21 +322,42 @@ function judgeRoll(result){
 }
 
 function showResult(){
-  stopDiceSound();
-  finalScore.textContent = String(score);
-  resultComment.textContent = getResultComment(score);
-  showScreen(resultScreen);
+  if(!finished || rolling || result || !gameScreen.classList.contains("active"))return;
+  stopSE();clearEffects();resetResultButtons();
+  const rank=score>=280?{title:"カバチロ名人",stars:"★★★"}:score>=180?{title:"サイコロ職人",stars:"★★☆"}:{title:"サイコロ見習い",stars:"★☆☆"};
+  result=Object.freeze({score,rank:rank.title});
+  finalScore.textContent=String(result.score);rankTitle.textContent=rank.title;rankStars.textContent=rank.stars;
+  showScreen(resultScreen);playSE("result");
+  later(()=>resultButtons.classList.add("visible"),1500);
+  later(()=>{
+    resultButtons.classList.add("ready");resultButtons.inert=false;
+    buttonsReady=true;buttons.forEach(b=>b.disabled=false);
+  },1850);
 }
-
-function getResultComment(total){
-  if(total >= 430) return "これは見事な振りっぷり！";
-  if(total >= 230) return "なかなかの勝負でした";
-  return "もう一勝負いきますか";
-}
-
 function shareResult(){
-  const text = `カバチロで勝負！\n合計${score}点でした。\n\n#カバゲーセン #カバチロ`;
-  const url = encodeURIComponent(location.href);
-  const shareText = encodeURIComponent(text);
-  window.open(`https://twitter.com/intent/tweet?text=${shareText}&url=${url}`,"_blank","noopener,noreferrer");
+  if(!buttonsReady || !result)return;
+  if(!GAME_URL){alert("公開URL（game番号）が決まってからシェアできます。");return;}
+  const text=`運はカバにまかせた！🦛🎲\n${result.score}点\n無料ブラウザゲーム「カバチロ」\n${GAME_URL}\n#カバチロ\n#カバゲーセン`;
+  window.open("https://twitter.com/intent/tweet?text="+encodeURIComponent(text),"_blank","noopener,noreferrer");
+}
+async function registerResult(){
+  if(!buttonsReady || !result || registered || registering)return;
+  if(!GAME_ID){alert("公開URL（game番号）で開いてから登録してください。");return;}
+  if(!db){alert("登録に失敗しました");return;}
+  const input=prompt("ニックネームを入力してね","匿名カバ");
+  const nickname=input?.trim();if(!nickname)return;
+  const token=generation,snapshot=result;
+  registering=true;registerBtn.disabled=true;registerBtn.textContent="登録中...";
+  try{
+    const {error}=await db.from("kaba_scores").insert({game_id:GAME_ID,game_title:GAME_TITLE,nickname,rank_title:snapshot.rank,score:snapshot.score});
+    if(error)throw error;
+    if(token!==generation || result!==snapshot)return;
+    registered=true;registerBtn.textContent="登録済み";alert("記録を登録しました！");
+  }catch(e){
+    console.error("記録登録エラー",e);
+    if(token!==generation || result!==snapshot)return;
+    registerBtn.textContent="記録を登録";alert("登録に失敗しました");
+  }finally{
+    if(token===generation && result===snapshot){registering=false;registerBtn.disabled=!buttonsReady || registered;}
+  }
 }

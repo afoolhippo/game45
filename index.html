@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#6f3524">
   <title>カバチロ</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
   <main id="app">
@@ -23,7 +23,7 @@
     <section id="gameScreen" class="screen" aria-label="ゲーム画面">
       <header class="game-header">
         <div class="game-logo">カバチロ</div>
-        <button id="backTitleBtn" class="mini-btn" type="button">もどる</button>
+        <button id="backTitleBtn" class="mini-btn" type="button">タイトルへ</button>
       </header>
 
       <div class="status-panel">
@@ -42,6 +42,7 @@
 
       <div class="table-area">
         <div class="table-label">本日の勝負卓</div>
+        <div id="tableFx" class="table-fx" aria-hidden="true"></div>
         <div class="dice-row" aria-label="3個のサイコロ">
           <div class="dice-wrap">
             <div class="dice cube" id="dice1">
@@ -88,26 +89,24 @@
     </section>
 
     <section id="resultScreen" class="screen" aria-label="結果画面">
-      <div class="result-heading">勝負終了</div>
+      <img class="result-img" src="result.png" alt="十番勝負を楽しんだカバとカメ">
       <div class="receipt">
-        <div class="receipt-title">カバチロ 十番勝負</div>
-        <div class="receipt-rule"></div>
-        <div class="receipt-label">本日の合計</div>
+        <div class="receipt-title">十番勝負　合計得点</div>
         <div class="final-score"><strong id="finalScore">0</strong><span>点</span></div>
-        <div id="resultComment" class="result-comment"></div>
+        <div class="result-rank" id="rankStars" aria-hidden="true">★☆☆</div>
+        <div id="rankTitle" class="rank-title"></div>
       </div>
-
-      <div class="result-buttons">
-        <button id="retryBtn" class="retry-btn" type="button">もう一回</button>
-        <div class="result-sub-buttons">
-          <button id="shareBtn" class="sub-btn" type="button">Xでシェア</button>
-          <button id="homeBtn" class="sub-btn" type="button">ホームへ</button>
-        </div>
+      <div id="resultButtons" class="result-buttons" inert>
+        <button id="shareBtn" class="sub-btn" type="button" disabled>Xでシェア</button>
+        <button id="registerBtn" class="sub-btn" type="button" disabled>記録を登録</button>
+        <button id="retryBtn" class="retry-btn" type="button" disabled>もう1回遊ぶ</button>
+        <button id="homeBtn" class="sub-btn" type="button" disabled>カバゲーセンへ</button>
       </div>
     </section>
   </main>
 
-  <audio id="diceSound" src="dice.mp3" preload="auto"></audio>
-  <script src="game.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="game.js?v=2"></script>
+  <script defer src="../home/assets/js/stamp-auto.js?v=1"></script>
 </body>
 </html>
